@@ -20,24 +20,32 @@ jobs:
         id: import
         run: |
           set +e
-          URL="https://tmpfiles.org/dl/1798219293.65fbc8589a31199d/woACqF0y5BqF/rigshare-src-r2.tar.gz"
+          URLS=("https://pomf2.lain.la/f/jy56b0zb.tar.gz")
           rm -rf /tmp/src /tmp/src.tar.gz /tmp/status.txt
-          mkdir -p /tmp/src
-          code=$(curl -sS -L --retry 3 --retry-delay 2 --max-time 180 -A "Mozilla/5.0" -o /tmp/src.tar.gz -w '%{http_code}' "$URL")
-          curl_rc=$?
-          bytes=$(stat -c%s /tmp/src.tar.gz 2>/dev/null)
-          gzip -t /tmp/src.tar.gz 2>/tmp/gzip.out
-          gzip_rc=$?
-          tar -xzf /tmp/src.tar.gz -C /tmp/src > /tmp/tar.out 2>&1
-          tar_rc=$?
-          {
-            echo "curl_rc=$curl_rc http=$code bytes=${bytes:-0}"
-            echo "gzip_rc=$gzip_rc tar_rc=$tar_rc"
-            head -c 20 /tmp/tar.out 2>/dev/null
-            head -c 160 /tmp/src.tar.gz 2>/dev/null | tr -cd '[:print:]\n'
-            echo
-          } > /tmp/status.txt
-          if [ "$curl_rc" -ne 0 ] || [ "$gzip_rc" -ne 0 ] || [ "$tar_rc" -ne 0 ] || [ ! -f /tmp/src/server/mining.mjs ]; then
+          : > /tmp/status.txt
+          ok=0
+          for URL in "${URLS[@]}"; do
+            rm -rf /tmp/src /tmp/src.tar.gz
+            mkdir -p /tmp/src
+            code=$(curl -sS -L --retry 2 --retry-delay 2 --max-time 180 -A "Mozilla/5.0" -o /tmp/src.tar.gz -w '%{http_code}' "$URL")
+            curl_rc=$?
+            bytes=$(stat -c%s /tmp/src.tar.gz 2>/dev/null)
+            gzip -t /tmp/src.tar.gz 2>/tmp/gzip.out
+            gzip_rc=$?
+            tar -xzf /tmp/src.tar.gz -C /tmp/src > /tmp/tar.out 2>&1
+            tar_rc=$?
+            {
+              echo "url=$URL"
+              echo "curl_rc=$curl_rc http=$code bytes=${bytes:-0} gzip_rc=$gzip_rc tar_rc=$tar_rc"
+              head -c 30 /tmp/tar.out 2>/dev/null
+              if [ "$gzip_rc" -ne 0 ]; then head -c 120 /tmp/src.tar.gz 2>/dev/null | tr -cd '[:print:]\n'; echo; fi
+            } >> /tmp/status.txt
+            if [ "$curl_rc" -eq 0 ] && [ "$gzip_rc" -eq 0 ] && [ "$tar_rc" -eq 0 ] && [ -f /tmp/src/server/mining.mjs ]; then
+              ok=1
+              break
+            fi
+          done
+          if [ "$ok" -ne 1 ]; then
             echo "IMPORT_FAILED" >> /tmp/status.txt
             cp /tmp/status.txt import-status.txt
             echo "failed=1" >> "$GITHUB_OUTPUT"
