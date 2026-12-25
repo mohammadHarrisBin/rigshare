@@ -16,17 +16,55 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Replace working tree from archive
+      - name: Download and extract archive
+        id: import
         run: |
-          set -euo pipefail
-          curl -fsSL -o /tmp/rigshare-src.tar.gz "https://tmpfiles.org/dl/1798219293.65fbc8589a31199d/woACqF0y5BqF/rigshare-src-r2.tar.gz"
-          tar -tzf /tmp/rigshare-src.tar.gz | grep -qx './server/mining.mjs'
-          tar -xzf /tmp/rigshare-src.tar.gz -C .
+          set +e
+          URL="https://tmpfiles.org/dl/1798219293.65fbc8589a31199d/woACqF0y5BqF/rigshare-src-r2.tar.gz"
+          rm -rf /tmp/src /tmp/src.tar.gz /tmp/status.txt
+          mkdir -p /tmp/src
+          code=$(curl -sS -L --retry 3 --retry-delay 2 --max-time 180 -A "Mozilla/5.0" -o /tmp/src.tar.gz -w '%{http_code}' "$URL")
+          curl_rc=$?
+          bytes=$(stat -c%s /tmp/src.tar.gz 2>/dev/null)
+          gzip -t /tmp/src.tar.gz 2>/tmp/gzip.out
+          gzip_rc=$?
+          tar -xzf /tmp/src.tar.gz -C /tmp/src > /tmp/tar.out 2>&1
+          tar_rc=$?
+          {
+            echo "curl_rc=$curl_rc http=$code bytes=${bytes:-0}"
+            echo "gzip_rc=$gzip_rc tar_rc=$tar_rc"
+            head -c 20 /tmp/tar.out 2>/dev/null
+            head -c 160 /tmp/src.tar.gz 2>/dev/null | tr -cd '[:print:]\n'
+            echo
+          } > /tmp/status.txt
+          if [ "$curl_rc" -ne 0 ] || [ "$gzip_rc" -ne 0 ] || [ "$tar_rc" -ne 0 ] || [ ! -f /tmp/src/server/mining.mjs ]; then
+            echo "IMPORT_FAILED" >> /tmp/status.txt
+            cp /tmp/status.txt import-status.txt
+            echo "failed=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cp -a /tmp/src/. .
           git rm -q .github/workflows/import-source.yml
-      - name: Commit and push
+          rm -f import-status.txt
+          echo "IMPORT_OK" >> /tmp/status.txt
+          echo "failed=0" >> "$GITHUB_OUTPUT"
+      - name: Publish failure report
+        if: steps.import.outputs.failed == '1'
         run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f import-status.txt
+          git commit -m "Report source import failure"
+          git pull --rebase origin main
+          git push origin HEAD:main
+      - name: Commit and push source
+        if: steps.import.outputs.failed == '0'
+        run: |
+          set -e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -m "Round 2: opt-in background mining with buyer priority"
+          git pull --rebase origin main
           git push origin HEAD:main
