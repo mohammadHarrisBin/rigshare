@@ -9,7 +9,7 @@ import { PoolCard } from '../components/PoolCard.jsx';
 export function Dashboard({
   state, demo, now, wsLive, myNodes, creds, onJoin, navigate, copyText, linkAgent, resetDemo,
 }) {
-  const { totals, nodes, events, settings } = state;
+  const { totals, nodes, events, settings, mining } = state;
   const myNodeIds = new Set(myNodes.map((n) => n.id));
 
   return (
@@ -60,7 +60,7 @@ export function Dashboard({
           <TopRigs nodes={nodes} />
         </div>
         <div className="span-3 pool-col">
-          <PoolCard settings={settings} onOpenEarnings={() => navigate('earnings')} />
+          <PoolCard settings={settings} mining={mining} onOpenEarnings={() => navigate('earnings')} onOpenMining={() => navigate('mining')} />
         </div>
       </div>
     </>

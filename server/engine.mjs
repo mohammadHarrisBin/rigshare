@@ -3,6 +3,9 @@
 
 import { buildPayoutEntries, creditsToUsd, jobCredits, OWNER_SHARE, splitPayment } from './ledger.mjs';
 import { clamp, isOnline, pickNodeForJob } from './matching.mjs';
+import {
+  MINING_FLUSH_CREDITS, MINING_RATE_PER_CORE_HOUR, miningState, spareCpuCores, validateMiningSettings,
+} from './mining.mjs';
 import { simulatedResultHash } from '../shared/sim-hash.mjs';
 import { makeId } from './store.mjs';
 
@@ -50,7 +53,7 @@ export class PoolEngine {
   registerAgent(socket, token, hello, now = this.now()) {
     const previous = this.store.getNodeByToken(token);
     const wasOffline = Boolean(previous && (now - previous.last_seen > this.offlineMs || previous.offline_notified));
-    const { node, created, upgraded } = this.store.upsertAgentNode({
+    const registered = this.store.upsertAgentNode({
       token,
       hardware: hello.hardware,
       location: hello.location,
@@ -58,7 +61,27 @@ export class PoolEngine {
       agentName: hello.name,
       now,
     });
+    let node = registered.node;
+    const { created, upgraded } = registered;
     this.agentSockets.set(node.id, socket);
+
+    // An agent started with --mine opts the node in to background mining.
+    if (hello.mining && hello.mining.enabled) {
+      try {
+        const cfg = validateMiningSettings(node, hello.mining);
+        node = this.store.updateNode(node.id, {
+          mining_enabled: cfg.enabled, reserve_cpu_cores: cfg.reserveCpuCores, reserve_vram_gb: cfg.reserveVramGb,
+        });
+        const spare = spareCpuCores(node);
+        this.store.insertEvent({
+          type: 'mining_on',
+          message: `${node.name} opted in to background mining · ${spare} spare core${spare === 1 ? '' : 's'} · ${cfg.reserveCpuCores} core${cfg.reserveCpuCores === 1 ? '' : 's'} + ${cfg.reserveVramGb} GB VRAM kept for buyers`,
+          nodeId: node.id, isDemo: false, createdAt: now,
+        });
+      } catch (error) {
+        this.log(`mining settings rejected for ${node.name}: ${error.message}`);
+      }
+    }
 
     let event = null;
     if (created) {
@@ -288,6 +311,85 @@ export class PoolEngine {
     this.tryMatch(now);
   }
 
+  // Owner-controlled opt-in. The token check happens in the HTTP layer.
+  setMining(nodeId, input, now = this.now()) {
+    const node = this.store.getNode(nodeId);
+    if (!node) return { ok: false, error: 'Node not found' };
+    let cfg;
+    try { cfg = validateMiningSettings(node, input); } catch (error) {
+      return { ok: false, error: error.message || 'Invalid mining settings' };
+    }
+    const enabled = cfg.enabled ? 1 : 0;
+    const unchanged = Number(node.mining_enabled) === enabled
+      && Number(node.reserve_cpu_cores) === cfg.reserveCpuCores
+      && Number(node.reserve_vram_gb) === cfg.reserveVramGb;
+    if (unchanged) return { ok: true, node };
+
+    const updated = this.store.updateNode(nodeId, {
+      mining_enabled: cfg.enabled,
+      reserve_cpu_cores: cfg.reserveCpuCores,
+      reserve_vram_gb: cfg.reserveVramGb,
+    });
+    const spare = spareCpuCores(updated);
+    this.store.insertEvent({
+      type: cfg.enabled ? 'mining_on' : 'mining_off',
+      message: cfg.enabled
+        ? `${updated.name} opted in to background mining · ${spare} spare core${spare === 1 ? '' : 's'} · ${cfg.reserveCpuCores} core${cfg.reserveCpuCores === 1 ? '' : 's'} + ${cfg.reserveVramGb} GB VRAM kept for buyers`
+        : `${updated.name} turned off background mining`,
+      nodeId, isDemo: false, createdAt: now,
+    });
+    this.notify();
+    return { ok: true, node: updated };
+  }
+
+  // Add estimated mining credits for idle opted-in nodes. Mining yields to
+  // buyers: any running job on the node pauses accrual for that node.
+  accrueMining(now, delta) {
+    if (delta <= 0) return 0;
+    const busyNodeIds = new Set(this.store.listRunningJobs().map((job) => job.node_id).filter(Boolean));
+    let flushes = 0;
+    for (const node of this.store.listNodes({ includeDemo: true })) {
+      if (!Number(node.mining_enabled)) continue;
+      const state = miningState(node, { now, offlineMs: this.offlineMs, hasRunningJob: busyNodeIds.has(node.id) });
+      if (state !== 'mining') continue;
+      const spare = spareCpuCores(node);
+      if (spare < 1) continue;
+
+      const earned = (MINING_RATE_PER_CORE_HOUR * spare * delta) / 3600;
+      let pending = (Number(node.mining_pending_credits) || 0) + earned;
+      const seconds = (Number(node.mining_seconds) || 0) + delta;
+      if (pending + 1e-9 < MINING_FLUSH_CREDITS) {
+        this.store.updateNode(node.id, { mining_pending_credits: pending, mining_seconds: seconds });
+        continue;
+      }
+
+      const flush = Math.floor((pending + 1e-9) / MINING_FLUSH_CREDITS) * MINING_FLUSH_CREDITS;
+      pending = Math.max(0, pending - flush);
+      this.store.tx(() => {
+        this.store.updateNode(node.id, {
+          mining_pending_credits: pending,
+          mining_credited_credits: (Number(node.mining_credited_credits) || 0) + flush,
+          mining_seconds: seconds,
+        });
+        const jobId = `mine_${node.id}_${now}`;
+        const split = splitPayment(flush, OWNER_SHARE);
+        for (const entry of buildPayoutEntries({
+          jobId, nodeId: node.id, totalCredits: flush, ownerShare: OWNER_SHARE, isDemo: Boolean(node.is_demo), createdAt: now,
+        })) {
+          this.store.insertLedger({ ...entry, source: 'mining' });
+        }
+        this.store.insertEvent({
+          type: 'mining_paid',
+          message: `Background mining: ${node.name} · +${split.ownerCredits} cr owner · +${split.networkCredits} cr network (estimated)`,
+          nodeId: node.id, jobId, isDemo: Boolean(node.is_demo), createdAt: now,
+        });
+      });
+      flushes += 1;
+    }
+    if (flushes > 0) this.notify();
+    return flushes;
+  }
+
   // ---------- one-second tick ----------
   tick(now = this.now()) {
     if (this.ticking) return;
@@ -329,6 +431,7 @@ export class PoolEngine {
       }
 
       this.tryMatch(now);
+      this.accrueMining(now, delta);
 
       if (now - this.lastPrune > 60_000) {
         this.lastPrune = now;

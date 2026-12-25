@@ -9,14 +9,14 @@ const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 
 const DEMO_NODES = [
-  { id: 'demo-blr-01', name: 'bengaluru-rig-01', gpu_name: 'NVIDIA GeForce RTX 4090', gpu_count: 1, vram_gb: 24, cpu_cores: 24, cpu_name: 'AMD Ryzen 9 7950X', ram_gb: 64, os: 'Ubuntu 24.04 (x64)', loc: 'bengaluru', days: 38, uptime: 0.988 },
-  { id: 'demo-sin-02', name: 'singapore-edge-02', gpu_name: 'NVIDIA GeForce RTX 4080 SUPER', gpu_count: 1, vram_gb: 16, cpu_cores: 16, cpu_name: 'Intel Core i9-13900K', ram_gb: 32, os: 'Ubuntu 24.04 (x64)', loc: 'singapore', days: 34, uptime: 0.981 },
-  { id: 'demo-fra-03', name: 'frankfurt-rig-03', gpu_name: 'NVIDIA GeForce RTX 3090', gpu_count: 1, vram_gb: 24, cpu_cores: 32, cpu_name: 'AMD Ryzen 9 5950X', ram_gb: 128, os: 'Debian 12 (x64)', loc: 'frankfurt', days: 29, uptime: 0.993 },
-  { id: 'demo-aus-04', name: 'austin-dual-04', gpu_name: 'NVIDIA GeForce RTX 4090', gpu_count: 2, vram_gb: 48, cpu_cores: 24, cpu_name: 'Intel Core i9-14900K', ram_gb: 64, os: 'Windows 11 (x64)', loc: 'austin', days: 25, uptime: 0.974 },
+  { id: 'demo-blr-01', name: 'bengaluru-rig-01', gpu_name: 'NVIDIA GeForce RTX 4090', gpu_count: 1, vram_gb: 24, cpu_cores: 24, cpu_name: 'AMD Ryzen 9 7950X', ram_gb: 64, os: 'Ubuntu 24.04 (x64)', loc: 'bengaluru', days: 38, uptime: 0.988, mining: { reserveCpu: 8, reserveVram: 16 } },
+  { id: 'demo-sin-02', name: 'singapore-edge-02', gpu_name: 'NVIDIA GeForce RTX 4080 SUPER', gpu_count: 1, vram_gb: 16, cpu_cores: 16, cpu_name: 'Intel Core i9-13900K', ram_gb: 32, os: 'Ubuntu 24.04 (x64)', loc: 'singapore', days: 34, uptime: 0.981, mining: { reserveCpu: 4, reserveVram: 8 } },
+  { id: 'demo-fra-03', name: 'frankfurt-rig-03', gpu_name: 'NVIDIA GeForce RTX 3090', gpu_count: 1, vram_gb: 24, cpu_cores: 32, cpu_name: 'AMD Ryzen 9 5950X', ram_gb: 128, os: 'Debian 12 (x64)', loc: 'frankfurt', days: 29, uptime: 0.993, mining: { reserveCpu: 8, reserveVram: 16 } },
+  { id: 'demo-aus-04', name: 'austin-dual-04', gpu_name: 'NVIDIA GeForce RTX 4090', gpu_count: 2, vram_gb: 48, cpu_cores: 24, cpu_name: 'Intel Core i9-14900K', ram_gb: 64, os: 'Windows 11 (x64)', loc: 'austin', days: 25, uptime: 0.974, mining: { reserveCpu: 12, reserveVram: 24 } },
   { id: 'demo-tor-05', name: 'toronto-a5000-05', gpu_name: 'NVIDIA RTX A5000', gpu_count: 1, vram_gb: 24, cpu_cores: 16, cpu_name: 'AMD Ryzen 7 5800X', ram_gb: 64, os: 'Ubuntu 22.04 (x64)', loc: 'toronto', days: 21, uptime: 0.985 },
-  { id: 'demo-sao-06', name: 'saopaulo-4070-06', gpu_name: 'NVIDIA GeForce RTX 4070', gpu_count: 1, vram_gb: 12, cpu_cores: 12, cpu_name: 'Intel Core i5-13600K', ram_gb: 32, os: 'Fedora 41 (x64)', loc: 'sao-paulo', days: 17, uptime: 0.967 },
+  { id: 'demo-sao-06', name: 'saopaulo-4070-06', gpu_name: 'NVIDIA GeForce RTX 4070', gpu_count: 1, vram_gb: 12, cpu_cores: 12, cpu_name: 'Intel Core i5-13600K', ram_gb: 32, os: 'Fedora 41 (x64)', loc: 'sao-paulo', days: 17, uptime: 0.967, mining: { reserveCpu: 4, reserveVram: 6 } },
   { id: 'demo-tok-07', name: 'tokyo-3060-07', gpu_name: 'NVIDIA GeForce RTX 3060', gpu_count: 1, vram_gb: 12, cpu_cores: 16, cpu_name: 'AMD Ryzen 5 5600X', ram_gb: 32, os: 'Ubuntu 24.04 (x64)', loc: 'tokyo', days: 12, uptime: 0.971 },
-  { id: 'demo-syd-08', name: 'sydney-7900xtx-08', gpu_name: 'AMD Radeon RX 7900 XTX', gpu_count: 1, vram_gb: 24, cpu_cores: 16, cpu_name: 'AMD Ryzen 7 7700X', ram_gb: 32, os: 'Arch Linux (x64)', loc: 'sydney', days: 8, uptime: 0.958 },
+  { id: 'demo-syd-08', name: 'sydney-7900xtx-08', gpu_name: 'AMD Radeon RX 7900 XTX', gpu_count: 1, vram_gb: 24, cpu_cores: 16, cpu_name: 'AMD Ryzen 7 7700X', ram_gb: 32, os: 'Arch Linux (x64)', loc: 'sydney', days: 8, uptime: 0.958, mining: { reserveCpu: 4, reserveVram: 16 } },
 ];
 
 const DONE_TEMPLATES = [
@@ -67,6 +67,12 @@ export function seedDemoData(store, now = Date.now()) {
       rating_sum: 0,
       rating_count: 0,
       transport: 'demo',
+      mining_enabled: Boolean(n.mining),
+      reserve_cpu_cores: n.mining ? n.mining.reserveCpu : Math.max(1, Math.floor(n.cpu_cores / 4)),
+      reserve_vram_gb: n.mining ? n.mining.reserveVram : 0,
+      mining_pending_credits: 0,
+      mining_credited_credits: 0,
+      mining_seconds: 0,
     };
   });
 
@@ -125,6 +131,32 @@ export function seedDemoData(store, now = Date.now()) {
         isDemo: true,
         createdAt: finishedAt,
       });
+    }
+
+    // Estimated background-mining history for the opted-in demo nodes.
+    // These are demo credits only; the same 85/15 owner/network split applies.
+    const miningTotals = [20, 40, 60];
+    for (const node of nodes) {
+      if (!node.mining_enabled) continue;
+      let credited = 0;
+      for (let k = 0; k < miningTotals.length; k++) {
+        const total = miningTotals[k];
+        const paidAt = now - (k + 1) * 7.5 * HOUR - (node.cpu_cores % 5) * 60 * 1000;
+        const jobId = `mine-seed-${node.id}-${k + 1}`;
+        for (const entry of buildPayoutEntries({ jobId, nodeId: node.id, totalCredits: total, isDemo: true, createdAt: paidAt })) {
+          store.insertLedger({ ...entry, source: 'mining' });
+        }
+        credited += total;
+        store.insertEvent({
+          type: 'mining_paid',
+          message: `Background mining: ${node.name} · +${Math.round(total * 0.85)} cr owner · +${total - Math.round(total * 0.85)} cr network (estimated)`,
+          nodeId: node.id,
+          jobId,
+          isDemo: true,
+          createdAt: paidAt,
+        });
+      }
+      store.updateNode(node.id, { mining_credited_credits: credited, mining_seconds: node.cpu_cores * 3600 });
     }
 
     for (const node of nodes) {

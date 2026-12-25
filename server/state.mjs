@@ -2,6 +2,9 @@
 
 import { CREDITS_PER_USD, creditsToUsd, NETWORK_SHARE, OWNER_SHARE } from './ledger.mjs';
 import { freeVramGb, isOnline, nodeUptimePct, reservedVramGb, trustScore } from './matching.mjs';
+import {
+  MINING_FLUSH_CREDITS, MINING_RATE_PER_CORE_HOUR, miningCreditsPerHour, miningState, spareCpuCores,
+} from './mining.mjs';
 
 function round1(value) {
   return Math.round((Number(value) || 0) * 10) / 10;
@@ -13,18 +16,23 @@ export function buildState(store, { includeDemo = true, now = Date.now(), offlin
   const rawEvents = store.listEvents({ includeDemo, limit: 60 });
   const ledger = store.listLedger({ includeDemo });
   const runningAll = store.listRunningJobs();
+  const runningNodeIds = new Set(runningAll.map((j) => j.node_id).filter(Boolean));
   const rate = store.getRate();
 
   const nodeName = new Map(rawNodes.map((n) => [n.id, n.name]));
   const nodeBalances = new Map();
   let ownerCredits = 0;
   let networkCredits = 0;
+  let miningOwnerCredits = 0;
+  let miningNetworkCredits = 0;
   for (const entry of ledger) {
     if (entry.account_type === 'node' && entry.node_id) {
       nodeBalances.set(entry.node_id, (nodeBalances.get(entry.node_id) || 0) + entry.amount_credits);
       ownerCredits += entry.amount_credits;
+      if (entry.source === 'mining') miningOwnerCredits += entry.amount_credits;
     } else if (entry.account_type === 'network') {
       networkCredits += entry.amount_credits;
+      if (entry.source === 'mining') miningNetworkCredits += entry.amount_credits;
     }
   }
 
@@ -33,6 +41,7 @@ export function buildState(store, { includeDemo = true, now = Date.now(), offlin
     const reserved = reservedVramGb(n.id, runningAll);
     const free = freeVramGb(n, runningAll);
     const balanceCredits = nodeBalances.get(n.id) || 0;
+    const spareCores = spareCpuCores(n);
     return {
       id: n.id,
       name: n.name,
@@ -65,6 +74,17 @@ export function buildState(store, { includeDemo = true, now = Date.now(), offlin
       balanceCredits,
       estimatedUsd: creditsToUsd(balanceCredits),
       transport: n.transport,
+      mining: {
+        enabled: Boolean(n.mining_enabled),
+        state: miningState(n, { now, offlineMs, hasRunningJob: runningNodeIds.has(n.id) }),
+        reserveCpuCores: Math.max(0, Math.floor(Number(n.reserve_cpu_cores) || 0)),
+        reserveVramGb: round1(n.reserve_vram_gb),
+        spareCpuCores: spareCores,
+        creditsPerHour: round1(miningCreditsPerHour(n)),
+        pendingCredits: Math.round((Number(n.mining_pending_credits) || 0) * 100) / 100,
+        creditedCredits: n.mining_credited_credits || 0,
+        miningSeconds: Math.round(n.mining_seconds || 0),
+      },
     };
   });
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
@@ -118,14 +138,33 @@ export function buildState(store, { includeDemo = true, now = Date.now(), offlin
     if (e.account_type === 'network') nodeNameForEntry = 'RigShare network';
     else if (e.node_id && nodeById.has(e.node_id)) nodeNameForEntry = nodeById.get(e.node_id).name;
     else if (e.node_id) nodeNameForEntry = nodeName.get(e.node_id) || 'Node';
+    const isMining = e.source === 'mining';
     return {
-      id: e.id, jobId: e.job_id, jobTitle: job?.title || 'Finished job', nodeId: e.node_id,
+      id: e.id, jobId: e.job_id, jobTitle: isMining ? 'Background mining · estimated' : (job?.title || 'Finished job'),
+      source: isMining ? 'mining' : 'job', nodeId: e.node_id,
       nodeName: nodeNameForEntry || 'Node', accountType: e.account_type, amountCredits: e.amount_credits,
       estimatedUsd: creditsToUsd(e.amount_credits), isDemo: Boolean(e.is_demo), createdAt: e.created_at,
     };
   });
 
   const onlineNodes = nodes.filter((n) => n.online);
+  const miningNodes = nodes.filter((n) => n.mining.enabled);
+  const onlineMiningNodes = miningNodes.filter((n) => n.online);
+  const mining = {
+    ratePerCoreHour: MINING_RATE_PER_CORE_HOUR,
+    flushCredits: MINING_FLUSH_CREDITS,
+    enabledNodes: miningNodes.length,
+    activeNodes: nodes.filter((n) => n.mining.state === 'mining').length,
+    pausedNodes: nodes.filter((n) => n.mining.state === 'paused').length,
+    spareCpuCores: onlineMiningNodes.reduce((sum, n) => sum + n.mining.spareCpuCores, 0),
+    reserveCpuCores: onlineMiningNodes.reduce((sum, n) => sum + n.mining.reserveCpuCores, 0),
+    reserveVramGb: round1(onlineMiningNodes.reduce((sum, n) => sum + n.mining.reserveVramGb, 0)),
+    estimatedCreditsPerHour: round1(nodes.filter((n) => n.mining.state === 'mining').reduce((sum, n) => sum + n.mining.creditsPerHour, 0)),
+    creditedCredits: miningOwnerCredits + miningNetworkCredits,
+    ownerCredits: miningOwnerCredits,
+    networkCredits: miningNetworkCredits,
+    pendingCredits: Math.round(nodes.reduce((sum, n) => sum + n.mining.pendingCredits, 0) * 100) / 100,
+  };
   const totals = {
     nodes: nodes.length,
     onlineNodes: onlineNodes.length,
@@ -159,8 +198,11 @@ export function buildState(store, { includeDemo = true, now = Date.now(), offlin
       networkSharePct: Math.round(NETWORK_SHARE * 100),
       creditsPerUsd: CREDITS_PER_USD,
       networkShare: NETWORK_SHARE,
+      miningRatePerCoreHour: MINING_RATE_PER_CORE_HOUR,
+      miningFlushCredits: MINING_FLUSH_CREDITS,
     },
     totals,
+    mining,
     nodes,
     jobs,
     events,
@@ -171,6 +213,9 @@ export function buildState(store, { includeDemo = true, now = Date.now(), offlin
       ownerEstimatedUsd: creditsToUsd(ownerCredits),
       networkEstimatedUsd: creditsToUsd(networkCredits),
       totalEstimatedUsd: creditsToUsd(ownerCredits + networkCredits),
+      miningCredits: miningOwnerCredits + miningNetworkCredits,
+      miningOwnerCredits,
+      miningNetworkCredits,
       payouts,
     },
   };

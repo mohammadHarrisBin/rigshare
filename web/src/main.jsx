@@ -4,6 +4,7 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/space-grotesk';
 import '@fontsource-variable/jetbrains-mono';
 import './styles.css';
+import './mining.css';
 import App from './App.jsx';
 
 createRoot(document.getElementById('root')).render(

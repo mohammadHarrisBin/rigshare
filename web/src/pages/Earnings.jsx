@@ -56,22 +56,22 @@ export function Earnings({ state, demo, now, myNodes, refresh, showToast }) {
             <span className="eyebrow-mode">· {demo ? 'DEMO + REAL' : 'REAL NETWORK'}</span>
           </div>
           <h1>Every job pays <span className="hl">the pool.</span></h1>
-          <p>Finished jobs pay the node owner {settings.ownerSharePct}% and the network {settings.networkSharePct}%. The ledger records each split, so every balance has a payout history behind it.</p>
+          <p>Finished jobs pay the node owner {settings.ownerSharePct}% and the network {settings.networkSharePct}%. The same split applies to estimated background mining credits. The ledger records each split, so every balance has a payout history behind it.</p>
         </div>
       </section>
 
       <div className="warn-card" role="note">
         <AlertTriangle size={18} aria-hidden="true" />
         <div>
-          <strong>Demo credits, not money.</strong> 100 credits ≈ $1.00 estimated. There is no cash-out, wallet or payment provider connected. Real payouts need real paying customers — RigShare does not pay real money yet.
+          <strong>Demo credits, not money.</strong> 100 credits ≈ $1.00 estimated. Mining credits are estimates, not Monero payouts. There is no cash-out, wallet or payment provider connected. Real payouts need real paying customers — RigShare does not pay real money yet.
         </div>
       </div>
 
       <div className="earn-summary">
         <div className="earn-card total">
-          <div className="k"><TrendingUp size={13} aria-hidden="true" /> Total paid by finished jobs</div>
+          <div className="k"><TrendingUp size={13} aria-hidden="true" /> Total paid · jobs + mining</div>
           <div className="v">{fmtInt(earnings.totalCredits)} <small>cr</small></div>
-          <div className="usd">≈ {fmtUsd(earnings.totalCredits)} estimated · {totals.jobsDone} jobs settled</div>
+          <div className="usd">≈ {fmtUsd(earnings.totalCredits)} estimated · {totals.jobsDone} jobs + {fmtInt(earnings.miningCredits)} cr mining</div>
         </div>
         <div className="earn-card owner">
           <div className="k"><Coins size={13} aria-hidden="true" /> Node owners · {settings.ownerSharePct}%</div>
@@ -171,7 +171,7 @@ export function Earnings({ state, demo, now, myNodes, refresh, showToast }) {
       <div className="section-head">
         <div>
           <h2>Payout history</h2>
-          <p>Every ledger row: the owner share and the network share for each finished job.</p>
+          <p>Every ledger row: jobs and estimated background mining, with the owner share and the network share for each one.</p>
         </div>
         <span className="tag">{payouts.length} entries</span>
       </div>
@@ -206,7 +206,7 @@ export function Earnings({ state, demo, now, myNodes, refresh, showToast }) {
                     </td>
                     <td>
                       <div className="p-job">{payout.jobTitle}</div>
-                      <div className="p-sub">{payout.isDemo ? 'Demo job · simulated' : 'Real node job · simulated'}</div>
+                      <div className="p-sub">{payout.source === 'mining' ? 'Mining estimate · demo credits' : payout.isDemo ? 'Demo job · simulated' : 'Real node job · simulated'}</div>
                     </td>
                     <td>
                       <span className="acct">

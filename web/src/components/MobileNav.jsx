@@ -1,10 +1,11 @@
-import { Globe2, Layers, Wallet } from 'lucide-react';
+import { Globe2, Layers, Pickaxe, Wallet } from 'lucide-react';
 import { cn } from '../lib/format.js';
 
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', Icon: Globe2 },
   { id: 'jobs', label: 'Jobs', Icon: Layers },
   { id: 'earnings', label: 'Earnings', Icon: Wallet },
+  { id: 'mining', label: 'Mining', Icon: Pickaxe },
 ];
 
 export function MobileNav({ route, navigate, activeJobs }) {

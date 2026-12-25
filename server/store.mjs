@@ -13,6 +13,7 @@ const NODE_FIELDS = new Set([
   'name', 'kind', 'is_demo', 'token_hash', 'gpu_name', 'gpu_count', 'vram_gb', 'cpu_cores', 'cpu_name',
   'ram_gb', 'os', 'city', 'country', 'lat', 'lon', 'dry_run', 'jobs_enabled', 'last_seen', 'joined_at',
   'uptime_seconds', 'jobs_done', 'jobs_failed', 'rating_sum', 'rating_count', 'transport', 'offline_notified',
+  'mining_enabled', 'reserve_cpu_cores', 'reserve_vram_gb', 'mining_pending_credits', 'mining_credited_credits', 'mining_seconds',
 ]);
 
 const JOB_FIELDS = new Set([
@@ -52,7 +53,13 @@ CREATE TABLE IF NOT EXISTS nodes (
   rating_sum REAL NOT NULL DEFAULT 0,
   rating_count INTEGER NOT NULL DEFAULT 0,
   transport TEXT NOT NULL DEFAULT 'browser',
-  offline_notified INTEGER NOT NULL DEFAULT 0
+  offline_notified INTEGER NOT NULL DEFAULT 0,
+  mining_enabled INTEGER NOT NULL DEFAULT 0,
+  reserve_cpu_cores INTEGER NOT NULL DEFAULT 0,
+  reserve_vram_gb REAL NOT NULL DEFAULT 0,
+  mining_pending_credits REAL NOT NULL DEFAULT 0,
+  mining_credited_credits INTEGER NOT NULL DEFAULT 0,
+  mining_seconds REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
@@ -81,6 +88,7 @@ CREATE TABLE IF NOT EXISTS ledger (
   account_type TEXT NOT NULL,
   amount_credits INTEGER NOT NULL,
   is_demo INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'job',
   created_at INTEGER NOT NULL,
   UNIQUE(job_id, account_type)
 );
@@ -131,10 +139,29 @@ export class Store {
     this.db = new DatabaseSync(dbPath);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
     this.db.exec(SCHEMA);
+    this.migrate();
     this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run('price_per_gpu_hour', String(DEFAULT_RATE));
     this.txDepth = 0;
     this.savepointSeq = 0;
     if (seed) this.seedDemoIfEmpty(now);
+  }
+
+  // Add round-2 columns to databases created before background mining existed.
+  migrate() {
+    const nodeCols = new Set(this.db.prepare('PRAGMA table_info(nodes)').all().map((c) => c.name));
+    const nodeAdds = [
+      ['mining_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+      ['reserve_cpu_cores', 'INTEGER NOT NULL DEFAULT 0'],
+      ['reserve_vram_gb', 'REAL NOT NULL DEFAULT 0'],
+      ['mining_pending_credits', 'REAL NOT NULL DEFAULT 0'],
+      ['mining_credited_credits', 'INTEGER NOT NULL DEFAULT 0'],
+      ['mining_seconds', 'REAL NOT NULL DEFAULT 0'],
+    ];
+    for (const [name, def] of nodeAdds) {
+      if (!nodeCols.has(name)) this.db.exec(`ALTER TABLE nodes ADD COLUMN ${name} ${def}`);
+    }
+    const ledgerCols = new Set(this.db.prepare('PRAGMA table_info(ledger)').all().map((c) => c.name));
+    if (!ledgerCols.has('source')) this.db.exec("ALTER TABLE ledger ADD COLUMN source TEXT NOT NULL DEFAULT 'job'");
   }
 
   // Supports nesting: an inner tx() becomes a savepoint, so seeding helpers can
@@ -231,6 +258,12 @@ export class Store {
       rating_count: data.rating_count || 0,
       transport: data.transport || 'browser',
       offline_notified: Boolean(data.offline_notified),
+      mining_enabled: Boolean(data.mining_enabled),
+      reserve_cpu_cores: data.reserve_cpu_cores ?? Math.max(1, Math.floor((data.cpu_cores || 1) / 4)),
+      reserve_vram_gb: data.reserve_vram_gb ?? 0,
+      mining_pending_credits: data.mining_pending_credits || 0,
+      mining_credited_credits: data.mining_credited_credits || 0,
+      mining_seconds: data.mining_seconds || 0,
     };
     const keys = Object.keys(node);
     this.db.prepare(`INSERT INTO nodes (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => bindable(node[k])));
@@ -373,10 +406,10 @@ export class Store {
   }
 
   // ---------- earnings ledger ----------
-  insertLedger({ jobId, nodeId = null, accountType, amountCredits, isDemo = false, createdAt = Date.now() }) {
+  insertLedger({ jobId, nodeId = null, accountType, amountCredits, isDemo = false, source = 'job', createdAt = Date.now() }) {
     const result = this.db.prepare(
-      'INSERT INTO ledger (job_id, node_id, account_type, amount_credits, is_demo, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(jobId, nodeId, accountType, Math.round(amountCredits), isDemo ? 1 : 0, createdAt);
+      'INSERT INTO ledger (job_id, node_id, account_type, amount_credits, is_demo, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(jobId, nodeId, accountType, Math.round(amountCredits), isDemo ? 1 : 0, source, createdAt);
     return Number(result.lastInsertRowid);
   }
 

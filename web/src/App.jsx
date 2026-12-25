@@ -6,13 +6,14 @@ import { JoinModal } from './components/JoinModal.jsx';
 import { Dashboard } from './pages/Dashboard.jsx';
 import { Jobs } from './pages/Jobs.jsx';
 import { Earnings } from './pages/Earnings.jsx';
+import { Mining } from './pages/Mining.jsx';
 import { api } from './lib/api.js';
 import { GITHUB_URL } from './lib/constants.js';
 import { loadCreds, loadDemoPref, saveCreds, saveDemoPref } from './lib/storage.js';
 import { useBrowserWorker } from './hooks/useBrowserWorker.js';
 import { GitHubMark } from './components/GitHubMark.jsx';
 
-const ROUTES = ['dashboard', 'jobs', 'earnings'];
+const ROUTES = ['dashboard', 'jobs', 'earnings', 'mining'];
 
 function routeFromHash() {
   const value = window.location.hash.replace(/^#\/?/, '');
@@ -224,6 +225,7 @@ export default function App() {
             {route === 'dashboard' && <Dashboard {...pageProps} wsLive={wsLive} />}
             {route === 'jobs' && <Jobs {...pageProps} onJobCreated={handleJobCreated} />}
             {route === 'earnings' && <Earnings {...pageProps} />}
+            {route === 'mining' && <Mining {...pageProps} />}
           </>
         ) : (
           <div className="loading-card">

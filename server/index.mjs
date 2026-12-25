@@ -159,6 +159,21 @@ app.post('/api/nodes/:id/jobs/:jobId/result', (req, res) => {
   res.status(status).json({ error: outcome.error || 'Job cannot be completed' });
 });
 
+// Owner opts a node in or out of background mining and sets the buyer reserve.
+app.post('/api/nodes/:id/mining', (req, res) => {
+  const token = bearer(req);
+  const node = store.getNode(req.params.id);
+  if (!token || !node || node.token_hash !== hashToken(token)) return res.status(403).json({ error: 'Invalid node token' });
+  const body = req.body || {};
+  const outcome = engine.setMining(node.id, {
+    enabled: body.enabled === true,
+    reserveCpuCores: body.reserveCpuCores,
+    reserveVramGb: body.reserveVramGb,
+  }, Date.now());
+  if (!outcome.ok) return res.status(400).json({ error: outcome.error || 'Could not save mining settings' });
+  res.json({ ok: true, nodeId: node.id });
+});
+
 app.post('/api/jobs', (req, res) => {
   const body = req.body || {};
   const title = cleanText(body.title, 80, '');
@@ -295,7 +310,7 @@ agentWss.on('connection', (ws, token) => {
         const location = readLocation(msg.location);
         const agentName = cleanText(msg.name, 40, '');
         const result = engine.registerAgent(ws, token, {
-          hardware, location, dryRun: msg.dryRun === true, name: agentName,
+          hardware, location, dryRun: msg.dryRun === true, name: agentName, mining: msg.mining,
         }, Date.now());
         nodeId = result.node.id;
         clearTimeout(helloTimer);

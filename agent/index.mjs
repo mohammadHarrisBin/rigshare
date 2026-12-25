@@ -7,7 +7,7 @@
 //   node agent/index.mjs --token rig_... --server http://localhost:8787 --dry-run
 
 import os from 'node:os';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import WebSocket from 'ws';
 import { cleanGpuName, estimateVramGb, isSoftwareRenderer } from '../shared/gpu-models.mjs';
@@ -38,6 +38,15 @@ Options:
   --lon <lon>           Exact longitude (-180..180) for the map.
   --gpu-name <name>     Override the detected GPU name (for AMD/Intel rigs).
   --vram-gb <gb>        Override the detected VRAM in GB.
+
+Background mining (opt-in, off by default):
+  --mine                Opt this node in to background mining. Buyers come first:
+                        xmrig stops while a buyer job runs on this node.
+  --wallet <address>    Your Monero address. The pool pays your wallet directly.
+  --pool <url>          Monero pool URL, for example pool.supportxmr.com:3333.
+  --xmrig <path>        xmrig binary to run (default: xmrig on PATH).
+  --reserve-cores <n>   CPU cores kept for buyers (default: 25% of cores).
+  --reserve-vram-gb <gb> VRAM kept free for buyers (default: 0).
   --help                Show this help.
 
 Examples:
@@ -52,6 +61,7 @@ function parseArgs(argv) {
     server: process.env.RIGSHARE_SERVER || 'http://localhost:8787',
     dryRun: false, name: '', city: '', country: '', lat: null, lon: null,
     gpuName: '', vramGb: null, help: false,
+    mine: false, wallet: '', pool: '', xmrig: 'xmrig', reserveCores: null, reserveVramGb: null,
   };
   const valueOf = (i, flag) => {
     const value = argv[i + 1];
@@ -71,6 +81,12 @@ function parseArgs(argv) {
       case '--lon': args.lon = Number(valueOf(i, arg)); i++; break;
       case '--gpu-name': args.gpuName = valueOf(i, arg); i++; break;
       case '--vram-gb': args.vramGb = Number(valueOf(i, arg)); i++; break;
+      case '--mine': args.mine = true; break;
+      case '--wallet': args.wallet = valueOf(i, arg); i++; break;
+      case '--pool': args.pool = valueOf(i, arg); i++; break;
+      case '--xmrig': args.xmrig = valueOf(i, arg); i++; break;
+      case '--reserve-cores': args.reserveCores = Number(valueOf(i, arg)); i++; break;
+      case '--reserve-vram-gb': args.reserveVramGb = Number(valueOf(i, arg)); i++; break;
       case '--help': case '-h': args.help = true; break;
       default:
         if (arg.startsWith('--')) throw new Error(`Unknown option: ${arg}`);
@@ -290,12 +306,27 @@ async function main() {
   log(`Location: ${location.city}${location.country ? `, ${location.country}` : ''}${location.lat === null ? ' (no map point)' : ''}`);
   if (args.dryRun) log('DRY RUN is on. This agent reports heartbeats but will refuse every job.');
 
+  // ---------- opt-in background mining (buyers come first) ----------
+  const reserveCores = Number.isFinite(args.reserveCores)
+    ? Math.max(0, Math.round(args.reserveCores))
+    : Math.max(1, Math.floor((hardware.cpuCores || 2) / 4));
+  const reserveVramGb = Number.isFinite(args.reserveVramGb) ? Math.max(0, Math.round(args.reserveVramGb * 10) / 10) : 0;
+  const spareThreads = Math.max(0, (hardware.cpuCores || 0) - reserveCores);
+  const miningHello = args.mine && !args.dryRun ? { enabled: true, reserveCpuCores: reserveCores, reserveVramGb } : undefined;
+  const canRunXmrig = Boolean(args.mine && !args.dryRun && args.wallet && args.pool && spareThreads > 0);
+  if (args.mine) {
+    log(`Background mining opt-in ON · ${spareThreads} spare core${spareThreads === 1 ? '' : 's'} for mining · ${reserveCores} core${reserveCores === 1 ? '' : 's'} + ${reserveVramGb} GB VRAM kept for buyers`);
+    if (args.dryRun) log('Dry run: xmrig will not start and mining is not enabled on the server.');
+    else if (!canRunXmrig) log('xmrig needs --wallet <Monero address> and --pool <pool URL>; until both are set, mining is an estimate only.');
+  }
+
   let ws = null;
   let registeredNodeId = null;
   let stopping = false;
   let reconnectDelay = 1000;
   let heartbeatTimer = null;
   let reconnectTimer = null;
+  let xmrigChild = null;
   const runningJobs = new Set();
 
   const send = (payload) => {
@@ -307,6 +338,45 @@ async function main() {
     heartbeatTimer = null;
   };
 
+  // xmrig pays your own wallet directly. RigShare never holds Monero; the
+  // ledger only records a demo credit estimate. Mining stops for buyer jobs.
+  const resumeMining = (why) => {
+    if (!canRunXmrig || stopping || !registeredNodeId || runningJobs.size > 0 || xmrigChild) return;
+    log(`buyers idle · starting xmrig on ${spareThreads} spare core${spareThreads === 1 ? '' : 's'} (${why})`);
+    let child;
+    try {
+      child = spawn(args.xmrig, [
+        '--url', args.pool, '--user', args.wallet, '--pass', 'x',
+        '--threads', String(spareThreads), '--donate-level', '1', '--no-color',
+      ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      log(`xmrig not started: ${error.message}`);
+      return;
+    }
+    xmrigChild = child;
+    let lastError = '';
+    child.on('error', (error) => {
+      log(`xmrig not started: ${error.code === 'ENOENT' ? `binary "${args.xmrig}" not found on this machine` : error.message}`);
+      if (xmrigChild === child) xmrigChild = null;
+    });
+    child.stderr?.on('data', (chunk) => { lastError = String(chunk); });
+    child.on('exit', (code) => {
+      if (xmrigChild === child) xmrigChild = null;
+      if (code && code !== 0 && !stopping) {
+        const tail = lastError.trim().split('\n').filter(Boolean).pop() || '';
+        log(`xmrig exited with code ${code}${tail ? `: ${tail.slice(0, 120)}` : ''}`);
+      }
+    });
+  };
+
+  const pauseMining = (why) => {
+    if (!xmrigChild) return;
+    const child = xmrigChild;
+    xmrigChild = null;
+    log(`xmrig stopped (${why})`);
+    try { child.kill('SIGTERM'); } catch { /* already gone */ }
+  };
+
   const handleJob = (job) => {
     if (!job || typeof job.id !== 'string') return;
     if (args.dryRun) {
@@ -316,6 +386,8 @@ async function main() {
     }
     if (runningJobs.has(job.id)) return;
     runningJobs.add(job.id);
+    // Buyers come first: stop xmrig before the buyer job starts.
+    pauseMining(`buyer job ${job.id} started`);
     const started = Date.now();
     const runMs = Math.max(0, Number(job.runMs) || 3000);
     const dueAt = (Number(job.startedAt) || started) + runMs;
@@ -327,6 +399,7 @@ async function main() {
       runningJobs.delete(job.id);
       send({ type: 'result', jobId: job.id, resultHash, simulated: true });
       log(`job ${job.id} finished in ${elapsed}s · sha256 ${resultHash.slice(0, 16)}… · returned to server`);
+      if (runningJobs.size === 0) resumeMining('buyer job finished');
     }, wait);
   };
 
@@ -339,7 +412,7 @@ async function main() {
       reconnectDelay = 1000;
       send({
         type: 'hello', name, agentVersion: VERSION, hostname: os.hostname(), dryRun: args.dryRun,
-        hardware, location, simulated: true,
+        hardware, location, simulated: true, mining: miningHello,
       });
     });
 
@@ -354,6 +427,7 @@ async function main() {
         log(`Dashboard: ${httpOrigin(args.server)}`);
         clearHeartbeat();
         heartbeatTimer = setInterval(() => send({ type: 'heartbeat' }), HEARTBEAT_MS);
+        resumeMining('node registered');
       } else if (msg.type === 'heartbeat_ack') {
         // quiet: heartbeats are logged only when they fail
       } else if (msg.type === 'job') {
@@ -365,6 +439,7 @@ async function main() {
 
     ws.on('close', () => {
       clearHeartbeat();
+      pauseMining('server disconnected');
       registeredNodeId = null;
       if (stopping) return;
       log(`disconnected from server · retrying in ${Math.round(reconnectDelay / 1000)}s`);
@@ -381,6 +456,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     clearHeartbeat();
+    pauseMining('agent stopping');
     if (reconnectTimer) clearTimeout(reconnectTimer);
     try { ws?.close(1000, 'agent stopping'); } catch { /* ignore */ }
     log(`${signal} received, agent stopping.`);

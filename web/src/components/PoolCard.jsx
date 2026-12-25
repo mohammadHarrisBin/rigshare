@@ -1,7 +1,7 @@
 import { ArrowRight } from 'lucide-react';
 import { fmtInt, fmtUsd } from '../lib/format.js';
 
-export function PoolCard({ settings, onOpenEarnings }) {
+export function PoolCard({ settings, mining, onOpenEarnings, onOpenMining }) {
   return (
     <section className="card pool-card">
       <div className="card-head">
@@ -27,6 +27,18 @@ export function PoolCard({ settings, onOpenEarnings }) {
           <div className="rate-usd">≈ {fmtUsd(settings.pricePerGpuHour)} per GPU-hour</div>
         </div>
         <p className="pool-note">Demo credits only. 100 cr ≈ $1.00 estimated. Real payouts need real paying customers; no cash-out exists yet.</p>
+        <div className="pool-mining">
+          <div className="k">Background mining · opt-in</div>
+          <div className="pool-mining-line">
+            <strong>{mining.activeNodes}</strong><span>mining now</span>
+            <strong>{mining.pausedNodes}</strong><span>paused for buyers</span>
+            <strong>{mining.spareCpuCores}</strong><span>spare cores</span>
+          </div>
+          <p className="pool-note">Buyers come first: mining pauses while a job runs on a node. Mining credits are estimates and use the same {settings.ownerSharePct}/{settings.networkSharePct} split.</p>
+          <button type="button" className="text-link pool-link" onClick={onOpenMining}>
+            Mining settings <ArrowRight size={13} />
+          </button>
+        </div>
         <button type="button" className="text-link pool-link" onClick={onOpenEarnings}>
           Earnings &amp; payout history <ArrowRight size={13} />
         </button>

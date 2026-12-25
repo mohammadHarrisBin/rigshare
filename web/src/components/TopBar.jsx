@@ -6,6 +6,7 @@ const TABS = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'jobs', label: 'Jobs board' },
   { id: 'earnings', label: 'Earnings' },
+  { id: 'mining', label: 'Mining' },
 ];
 
 export function TopBar({ route, navigate, demo, onToggleDemo, activeJobs }) {

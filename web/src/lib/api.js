@@ -34,6 +34,9 @@ export const api = {
   setRate(pricePerGpuHour) {
     return request('/api/settings', { method: 'PATCH', body: { pricePerGpuHour } });
   },
+  setMining(nodeId, token, settings) {
+    return request(`/api/nodes/${nodeId}/mining`, { method: 'POST', token, body: settings });
+  },
   resetDemo() {
     return request('/api/demo/reset', { method: 'POST' });
   },
